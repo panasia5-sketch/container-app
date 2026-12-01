@@ -1,12 +1,11 @@
 /**
- * Split a multi-page PDF by the customer id printed at the bottom-left of each page.
+ * Split a multi-page PDF by the customer code printed in each page footer.
  *
  * ID format assumptions:
- * - Prefer alphanumeric tokens: letters/digits with optional `.` `_` `-` (2–64 chars).
- * - Ignore short pure page numbers (1–3 digits), common labels (page/페이지/customer/고객),
- *   and date-like tokens.
- * - When several candidates sit in the bottom-left crop, pick the bottom-most then leftmost.
- * - Detection order: embedded text in that region first; OCR of a rendered crop if needed.
+ * - Prefer short customer codes: letter-led alphanumeric 2–8 chars (e.g. SSDK, CMCT4, cpat).
+ * - On statement layouts the code is often bottom-right; company name/address sit bottom-left.
+ * - Ignore street numbers, city/legal labels, page markers, and date-like tokens.
+ * - Detection order: embedded text in the footer strip first; OCR of a rendered footer crop if needed.
  * - Pages with no detectable id are grouped into `unknown.pdf`.
  */
 
@@ -40,20 +39,28 @@ type TextItem = {
   height: number;
 };
 
-/** Left fraction of the page width treated as the customer-id zone. */
-const REGION_LEFT_FRACTION = 0.42;
-/** Bottom fraction of the page height treated as the customer-id zone. */
+/** Bottom fraction of the page height treated as the customer-code footer zone. */
 const REGION_BOTTOM_FRACTION = 0.14;
 /** Render scale used only for OCR crops. */
 const OCR_SCALE = 2.5;
 
 const UNKNOWN_BUCKET = "unknown";
 
+/** Short customer codes used as output filename prefixes (SSDK, CMCT4, cpat, …). */
+const SHORT_CODE_RE = /^[A-Za-z][A-Za-z0-9]{1,7}$/;
+/** Broader token shape still allowed as a fallback id. */
 const ID_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
 const NOISE_LABEL_RE =
-  /^(page|페이지|pg|p|no|번호|customer|cust|고객|id|코드|code|date|날짜)$/i;
+  /^(page|페이지|pg|p|no|번호|customer|cust|고객|id|코드|code|date|날짜|current|invoice|total|balance|amount|due)$/i;
+/** Address / legal fragments that must not become the customer code. */
+const ADDRESS_NOISE_RE =
+  /^(st|street|ave|avenue|rd|road|dr|drive|blvd|boulevard|unit|suite|ste|bldg|building|inc|ltd|llc|corp|co|ontario|quebec|canada|toronto|montreal|mississauga|scarborough|vaughan|kitchener|concord|delta|markham|ottawa|hamilton|sarnia|park|east|west|north|york|hill|king|food|mart|premium|farm|korea|sodam|supplies|fresh|oriental|walmart)$/i;
 const DATE_LIKE_RE =
   /^\d{1,4}([./-]\d{1,2}){1,2}$|^\d{8}$|^\d{4}년\d{1,2}월\d{1,2}일$/;
+/** Quebec-style business numbers / long digit runs that appear in company names. */
+const BUSINESS_OR_ACCOUNT_RE = /^\d{4}-\d{4}$|^\d{7,}$/;
+/** Address unit fragments like 105-387A or 114-3525. */
+const ADDRESS_UNIT_RE = /^\d{1,5}-\d{1,5}[A-Za-z]?$/;
 
 export type PageClassification = {
   pageIndex: number;
@@ -85,30 +92,67 @@ function isTextItem(item: unknown): item is TextItem {
   );
 }
 
+function normalizeToken(token: string): string {
+  return token.replace(/^[#:：()]+|[#:：()]+$/g, "").trim();
+}
+
+function isNoiseToken(token: string): boolean {
+  if (!token) return true;
+  if (NOISE_LABEL_RE.test(token)) return true;
+  if (ADDRESS_NOISE_RE.test(token)) return true;
+  if (/^\d{1,3}$/.test(token)) return true;
+  if (DATE_LIKE_RE.test(token)) return true;
+  if (BUSINESS_OR_ACCOUNT_RE.test(token)) return true;
+  if (ADDRESS_UNIT_RE.test(token)) return true;
+  // Bare money / decimals from aging columns in the footer.
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(token)) return true;
+  if (/^\.\d+$/.test(token)) return true;
+  return false;
+}
+
+function scoreCustomerToken(token: string): number {
+  // Short letter-led codes (SSDK, CMCT4, cpat) are the intended filename prefix.
+  if (SHORT_CODE_RE.test(token)) {
+    let score = 100 + Math.min(token.length, 8);
+    // Statement footers print codes in ALL CAPS; prefer those over title-case
+    // address words that also match the short pattern (e.g. Keele vs ZABD).
+    if (token === token.toUpperCase() && /[A-Z]/.test(token)) score += 25;
+    if (/[0-9]/.test(token)) score += 5;
+    if (/^[A-Z][a-z]+$/.test(token)) score -= 40;
+    return score;
+  }
+  let score = Math.min(token.length, 32) / 100;
+  if (/\d/.test(token)) score += 0.5;
+  if (/[-_.]/.test(token)) score += 0.25;
+  // Long digit-heavy tokens are usually account/invoice noise, not codes.
+  if (/^\d/.test(token)) score -= 2;
+  if (token.length > 10) score -= 1;
+  return score;
+}
+
 export function pickCustomerIdFromText(raw: string): string | null {
   const tokens = raw
     .replace(/\s+/g, " ")
     .trim()
     .split(/[\s,;|/]+/)
-    .map((t) => t.trim())
+    .map((t) => normalizeToken(t))
     .filter(Boolean);
 
   const candidates: string[] = [];
   for (const token of tokens) {
-    const normalized = token.replace(/^[#:：]+|[#:：]+$/g, "");
-    if (!ID_TOKEN_RE.test(normalized)) continue;
-    if (NOISE_LABEL_RE.test(normalized)) continue;
-    if (/^\d{1,3}$/.test(normalized)) continue;
-    if (DATE_LIKE_RE.test(normalized)) continue;
-    candidates.push(normalized);
+    if (!ID_TOKEN_RE.test(token)) continue;
+    if (isNoiseToken(token)) continue;
+    candidates.push(token);
   }
 
   if (candidates.length === 0) return null;
-  // Prefer ids that look intentional (digit or separator), then longer tokens.
-  const score = (token: string) =>
-    (/\d/.test(token) ? 2 : 0) + (/[-_.]/.test(token) ? 1 : 0) + Math.min(token.length, 32) / 100;
-  candidates.sort((a, b) => score(b) - score(a) || a.localeCompare(b));
-  return candidates[0] ?? null;
+
+  const shortCodes = candidates.filter((t) => SHORT_CODE_RE.test(t));
+  const pool = shortCodes.length > 0 ? shortCodes : candidates;
+  pool.sort(
+    (a, b) => scoreCustomerToken(b) - scoreCustomerToken(a) || a.localeCompare(b),
+  );
+  return pool[0] ?? null;
 }
 
 type PositionedToken = {
@@ -117,13 +161,12 @@ type PositionedToken = {
   y: number;
 };
 
-function collectBottomLeftTokens(
+function collectFooterTokens(
   page: PDFPageProxy,
   items: TextItem[],
 ): { tokens: PositionedToken[]; raw: string } {
   const viewport = page.getViewport({ scale: 1 });
-  const maxX = viewport.width * REGION_LEFT_FRACTION;
-  // PDF user space origin is bottom-left, so the bottom strip is y ∈ [0, maxY].
+  // PDF user space origin is bottom-left, so the footer strip is y ∈ [0, maxY].
   const maxY = viewport.height * REGION_BOTTOM_FRACTION;
 
   const tokens: PositionedToken[] = [];
@@ -133,13 +176,54 @@ function collectBottomLeftTokens(
     // transform[4]=x, transform[5]=y (baseline).
     const x = item.transform[4];
     const y = item.transform[5];
-    if (x > maxX || y > maxY) continue;
+    if (y > maxY) continue;
     tokens.push({ str, x, y });
   }
 
-  tokens.sort((a, b) => b.y - a.y || a.x - b.x);
+  // Bottom-most first, then left-to-right for a stable raw dump.
+  tokens.sort((a, b) => a.y - b.y || a.x - b.x);
   const raw = tokens.map((t) => t.str).join(" ");
   return { tokens, raw };
+}
+
+/**
+ * Prefer short customer codes in the footer. On statement PDFs the code sits
+ * bottom-right; company name/address sit bottom-left — so among short codes,
+ * pick the rightmost (then bottom-most).
+ */
+export function pickCustomerIdFromTokens(
+  tokens: PositionedToken[],
+): string | null {
+  if (tokens.length === 0) return null;
+
+  const shortHits: { id: string; x: number; y: number }[] = [];
+  for (const token of tokens) {
+    for (const part of token.str.split(/[\s,;|/]+/)) {
+      const normalized = normalizeToken(part);
+      if (!SHORT_CODE_RE.test(normalized)) continue;
+      if (isNoiseToken(normalized)) continue;
+      shortHits.push({ id: normalized, x: token.x, y: token.y });
+    }
+  }
+
+  if (shortHits.length > 0) {
+    shortHits.sort(
+      (a, b) =>
+        b.x - a.x ||
+        a.y - b.y ||
+        scoreCustomerToken(b.id) - scoreCustomerToken(a.id) ||
+        a.id.localeCompare(b.id),
+    );
+    return shortHits[0]?.id ?? null;
+  }
+
+  // Fallback: bottom-most then leftmost token that yields any acceptable id.
+  const ordered = [...tokens].sort((a, b) => a.y - b.y || a.x - b.x);
+  for (const token of ordered) {
+    const id = pickCustomerIdFromText(token.str);
+    if (id) return id;
+  }
+  return pickCustomerIdFromText(tokens.map((t) => t.str).join(" "));
 }
 
 async function extractTextId(
@@ -150,23 +234,14 @@ async function extractTextId(
   for (const item of content.items) {
     if (isTextItem(item)) items.push(item);
   }
-  const { tokens, raw } = collectBottomLeftTokens(page, items);
+  const { tokens, raw } = collectFooterTokens(page, items);
   if (tokens.length === 0) return { id: null, raw: "" };
-
-  // Prefer bottom-most then leftmost token that looks like an id.
-  const ordered = [...tokens].sort((a, b) => a.y - b.y || a.x - b.x);
-  for (const token of ordered) {
-    const id = pickCustomerIdFromText(token.str);
-    if (id) return { id, raw };
-  }
-  return { id: pickCustomerIdFromText(raw), raw };
+  return { id: pickCustomerIdFromTokens(tokens), raw };
 }
 
-async function renderBottomLeftCrop(
-  page: PDFPageProxy,
-): Promise<Buffer> {
+async function renderFooterCrop(page: PDFPageProxy): Promise<Buffer> {
   const viewport = page.getViewport({ scale: OCR_SCALE });
-  const cropW = Math.max(1, Math.floor(viewport.width * REGION_LEFT_FRACTION));
+  const cropW = Math.max(1, Math.floor(viewport.width));
   const cropH = Math.max(1, Math.floor(viewport.height * REGION_BOTTOM_FRACTION));
   const cropX = 0;
   const cropY = Math.floor(viewport.height - cropH);
@@ -176,7 +251,7 @@ async function renderBottomLeftCrop(
   context.fillStyle = "#ffffff";
   context.fillRect(0, 0, cropW, cropH);
 
-  // Translate so the bottom-left crop aligns with the canvas origin.
+  // Translate so the footer crop aligns with the canvas origin.
   context.translate(-cropX, -cropY);
 
   const renderTask = page.render({
@@ -211,7 +286,7 @@ async function getOcrWorker(): Promise<Tesseract.Worker> {
 async function extractOcrId(
   page: PDFPageProxy,
 ): Promise<{ id: string | null; raw: string }> {
-  const png = await renderBottomLeftCrop(page);
+  const png = await renderFooterCrop(page);
   const worker = await getOcrWorker();
   const result = await worker.recognize(png);
   const raw = result.data.text ?? "";
