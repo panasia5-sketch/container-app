@@ -170,9 +170,11 @@ const ko = {
   },
   pdf: {
     brand: "PDF Split",
-    siteTitle: "PDF 고객 분류",
-    siteSubtitle: "페이지 하단 고객 코드로 PDF를 나눠 ZIP으로 저장합니다",
-    siteLoginHint: "로그인 후 PDF 분류를 이용해주세요",
+    siteTitle: "PDF 도구",
+    siteSubtitle: "고객 코드 분류 · 페이지별 분할",
+    siteLoginHint: "로그인 후 PDF 도구를 이용해주세요",
+    menuClassify: "고객 코드 분류",
+    menuSplitPages: "페이지별 분할",
     title: "PDF 업로드 · 분류",
     hint: "다중 페이지 PDF를 업로드하면 각 페이지 하단(푸터)의 고객 코드를 읽어 같은 코드끼리 묶은 PDF를 ZIP으로 내려받습니다. 접미사가 있으면 파일명은 {고객코드} + 공백 10칸 + {접미사}.pdf 입니다.",
     fileLabel: "PDF 파일",
@@ -225,6 +227,15 @@ const ko = {
     emailsDeleteFailed: "삭제에 실패했습니다.",
     emailsDeleteConfirm: "{code} 이메일을 삭제할까요?",
     emailsReadOnly: "이메일 등록·수정은 매니저/관리자만 가능합니다.",
+    splitTitle: "PDF 페이지별 분할",
+    splitHint:
+      "업로드한 PDF를 페이지마다 개별 파일로 나눈 ZIP을 내려받습니다. (고객 코드 분류와 별도 기능)",
+    splitProcess: "페이지별 분할 실행",
+    splitProcessing: "분할 중...",
+    splitFailed: "PDF 페이지 분할에 실패했습니다.",
+    splitResultTitle: "분할 결과",
+    splitResultSummary: "전체 {pages}페이지 → {files}개 파일",
+    splitNamingHint: "파일명 예: 원본이름-p001.pdf, 원본이름-p002.pdf …",
   },
 } as const;
 
@@ -398,9 +409,11 @@ const en = {
   },
   pdf: {
     brand: "PDF Split",
-    siteTitle: "PDF Customer Split",
-    siteSubtitle: "Split PDFs by the customer code printed in each page footer",
-    siteLoginHint: "Sign in to use PDF classification",
+    siteTitle: "PDF Tools",
+    siteSubtitle: "Customer-code classify · Split by page",
+    siteLoginHint: "Sign in to use PDF tools",
+    menuClassify: "Customer-code classify",
+    menuSplitPages: "Split by page",
     title: "Upload · Classify",
     hint: "Upload a multi-page PDF. Pages are grouped by the customer code in each page footer. With a suffix, filenames are {customerCode} + ten spaces + {suffix}.pdf.",
     fileLabel: "PDF file",
@@ -453,6 +466,15 @@ const en = {
     emailsDeleteFailed: "Failed to delete.",
     emailsDeleteConfirm: "Delete email for {code}?",
     emailsReadOnly: "Only managers/admins can register or edit emails.",
+    splitTitle: "Split PDF by page",
+    splitHint:
+      "Upload a PDF to download a ZIP with one file per page. (Separate from customer-code classify.)",
+    splitProcess: "Split by page",
+    splitProcessing: "Splitting...",
+    splitFailed: "Failed to split PDF by page.",
+    splitResultTitle: "Split result",
+    splitResultSummary: "{pages} page(s) → {files} file(s)",
+    splitNamingHint: "Filenames: original-p001.pdf, original-p002.pdf …",
   },
 } as const;
 

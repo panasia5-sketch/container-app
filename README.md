@@ -108,7 +108,7 @@ npm run dev
 
 브라우저에서 [http://localhost:3000](http://localhost:3000) 을 엽니다.
 
-## PDF 고객 ID 분류 (독립 사이트)
+## PDF 도구 (독립 사이트 `/pdf`)
 
 컨테이너 주문 관리와 **분리된** 제품 표면입니다. 북마크용 URL:
 
@@ -116,14 +116,21 @@ npm run dev
 http://localhost:3000/pdf
 ```
 
+메뉴:
+- **고객 코드 분류** — 페이지 하단(푸터) 고객 코드로 묶어 ZIP
+- **페이지별 분할** — 페이지마다 개별 PDF로 나눈 ZIP (`원본-p001.pdf` …)
+
+### 고객 코드 분류
 1. `/pdf`로 접속해 로그인합니다 (주문 앱과 동일 Supabase Auth).
-2. PDF를 업로드하면 서버가 각 페이지 **좌측 하단 영역**(가로 약 42% · 세로 하단 약 14%)에서 고객 ID를 읽습니다.
-3. 임베디드 텍스트를 우선 사용하고, 없으면 해당 영역을 렌더링해 OCR(Tesseract)합니다.
-4. 같은 고객 ID 페이지는 ZIP으로 제공됩니다. 접미사가 있으면 `{고객코드}` + 공백 10칸 + `{접미사}.pdf` (예: `cpat          invoice.pdf`), 없으면 `{고객코드}.pdf`. 미식별 페이지는 `unknown`(+ 동일 규칙). 접미사는 `/pdf`에서 입력합니다.
+2. **고객 코드 분류** 메뉴에서 PDF를 업로드하면 서버가 각 페이지 **하단 푸터**에서 고객 코드를 읽습니다 (짧은 ALL-CAPS 코드 우선; 성명/주소와 구분).
+3. 임베디드 텍스트를 우선 사용하고, 없으면 푸터를 렌더링해 OCR(Tesseract)합니다.
+4. 같은 고객 코드 페이지는 ZIP으로 제공됩니다. 접미사가 있으면 `{고객코드}` + 공백 10칸 + `{접미사}.pdf` (예: `cpat          invoice.pdf`), 없으면 `{고객코드}.pdf`. 미식별 페이지는 `unknown`(+ 동일 규칙).
 
-**고객 ID 형식 가정:** 영문·숫자와 `._-` 조합(2–64자). 짧은 페이지 번호·날짜·공통 라벨(page/고객 등)은 무시합니다.
+### 페이지별 분할
+1. **페이지별 분할** 메뉴에서 PDF를 업로드합니다.
+2. `POST /api/pdf-split-pages`가 페이지마다 단일 페이지 PDF를 만들어 ZIP으로 반환합니다.
 
-**의존성 참고:** `pdf-lib`, `unpdf`, `@napi-rs/canvas`, `tesseract.js`, `jszip`, `resend`. API: `POST /api/pdf-classify`, `POST /api/pdf-send`.
+**의존성 참고:** `pdf-lib`, `unpdf`, `@napi-rs/canvas`, `tesseract.js`, `jszip`, `resend`. API: `POST /api/pdf-classify`, `POST /api/pdf-split-pages`, `POST /api/pdf-send`.
 
 **고객 이메일·발송**
 1. Supabase에서 `add_customer_emails.sql` 실행
@@ -159,13 +166,16 @@ http://localhost:3000/pdf
 ```
 app/
   page.tsx                           # 컨테이너 주문 관리 (/)
-  pdf/page.tsx                       # PDF 고객 분류 독립 사이트 (/pdf)
+  pdf/page.tsx                       # PDF 도구 독립 사이트 (/pdf)
   components/ContainerOrderApp.tsx   # 주문 앱 UI
-  components/PdfClassifyApp.tsx      # PDF 분류 독립 셸
-  api/pdf-classify/route.ts          # 분류 API
+  components/PdfClassifyApp.tsx      # PDF 도구 셸 (메뉴)
+  components/PdfSplitPagesPanel.tsx  # 페이지별 분할 UI
+  api/pdf-classify/route.ts          # 고객 코드 분류 API
+  api/pdf-split-pages/route.ts       # 페이지별 분할 API
 lib/
   supabase.ts                        # Supabase 클라이언트
   pdf-classify.ts / pdfjs-node.ts    # PDF 분류 (unpdf)
+  pdf-split-pages.ts                 # 페이지별 분할
   excel-purchase.ts                  # 구매 엑셀 파싱
   ...
 supabase/
