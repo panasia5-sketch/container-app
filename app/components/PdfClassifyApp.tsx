@@ -8,11 +8,15 @@ import LanguageSwitcher from "./LanguageSwitcher";
 import LoginForm from "./LoginForm";
 import PdfClassifyPanel from "./PdfClassifyPanel";
 import PdfCustomerEmailsPanel from "./PdfCustomerEmailsPanel";
+import PdfSplitPagesPanel from "./PdfSplitPagesPanel";
+
+type PdfMenu = "classify" | "split-pages";
 
 export default function PdfClassifyApp() {
   const { t } = useLanguage();
   const { user, loading, signOut } = useAuth();
   const { canPerformAction } = usePermissions();
+  const [menu, setMenu] = useState<PdfMenu>("classify");
   const [emailMap, setEmailMap] = useState<Record<string, string>>({});
 
   const onEmailsChange = useCallback((rows: CustomerEmail[]) => {
@@ -53,10 +57,57 @@ export default function PdfClassifyApp() {
     <div className="min-h-screen bg-stone-100">
       <PdfClassifyHeader email={user.email} onSignOut={() => signOut()} />
       <main className="mx-auto max-w-4xl space-y-6 px-4 py-8 sm:px-6">
-        <PdfClassifyPanel emailMap={emailMap} />
-        <PdfCustomerEmailsPanel onEmailsChange={onEmailsChange} />
+        <nav
+          className="flex flex-wrap gap-2 rounded-xl border border-stone-200 bg-white p-2 shadow-sm"
+          aria-label="PDF tools"
+        >
+          <MenuButton
+            active={menu === "classify"}
+            onClick={() => setMenu("classify")}
+            label={t("pdf.menuClassify")}
+          />
+          <MenuButton
+            active={menu === "split-pages"}
+            onClick={() => setMenu("split-pages")}
+            label={t("pdf.menuSplitPages")}
+          />
+        </nav>
+
+        {menu === "classify" ? (
+          <>
+            <PdfClassifyPanel emailMap={emailMap} />
+            <PdfCustomerEmailsPanel onEmailsChange={onEmailsChange} />
+          </>
+        ) : (
+          <PdfSplitPagesPanel />
+        )}
       </main>
     </div>
+  );
+}
+
+function MenuButton({
+  active,
+  onClick,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? "page" : undefined}
+      className={
+        active
+          ? "rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white"
+          : "rounded-lg px-4 py-2 text-sm font-medium text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+      }
+    >
+      {label}
+    </button>
   );
 }
 
